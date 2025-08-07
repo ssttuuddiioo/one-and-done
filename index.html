@@ -1,0 +1,1057 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+  <title>One and Done: DOOM-like (No Dependencies)</title>
+  <style>
+    :root {
+      --bg: #0b0d10;
+      --fg: #e6edf3;
+      --accent: #e63946;
+      --accent2: #39e6c1;
+      --muted: #9aa4ad;
+      --hud: rgba(0,0,0,0.55);
+      --hud-border: rgba(255,255,255,0.12);
+      --green: #7CFC00;
+      --yellow: #ffd166;
+      --red: #ef476f;
+    }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: radial-gradient(1200px 600px at 50% 20%, #141820, var(--bg));
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      overflow: hidden;
+    }
+
+    .wrap {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+    }
+
+    .stage {
+      position: relative;
+      width: min(100vw, 1280px);
+      aspect-ratio: 16 / 9;
+      max-height: 95vh;
+      border-radius: 16px;
+      box-shadow:
+        0 30px 80px rgba(0,0,0,0.65),
+        inset 0 0 0 1px rgba(255,255,255,0.06);
+      overflow: hidden;
+      background: #000;
+    }
+
+    canvas#view {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      display: block;
+      background: linear-gradient(#10131a 50%, #07090c 50%);
+    }
+
+    canvas#minimap {
+      position: absolute;
+      left: 12px;
+      top: 12px;
+      width: 200px;
+      height: 200px;
+      border-radius: 10px;
+      background: rgba(0,0,0,0.45);
+      box-shadow: inset 0 0 0 1px var(--hud-border);
+      image-rendering: pixelated;
+    }
+
+    .hud {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      padding: 12px 16px 16px;
+      display: flex;
+      gap: 16px;
+      align-items: flex-end;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+
+    .hud .panel {
+      background: var(--hud);
+      border: 1px solid var(--hud-border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      backdrop-filter: blur(2px);
+      box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+    }
+
+    .stats {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.6);
+    }
+
+    .stat {
+      display: grid;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .bar {
+      width: 200px;
+      height: 12px;
+      border-radius: 10px;
+      background: rgba(255,255,255,0.06);
+      overflow: hidden;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);
+    }
+
+    .bar .fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--green), #3ad29f);
+      width: 80%;
+      transition: width 120ms linear;
+    }
+
+    .bar[data-kind="armor"] .fill { background: linear-gradient(90deg, #3ca0ff, #36d2ff);} 
+    .bar[data-kind="ammo"] .fill { background: linear-gradient(90deg, #ffd166, #ff8c37);} 
+
+    .value {
+      font-size: 16px;
+      color: var(--fg);
+    }
+
+    .crosshair {
+      --size: 16px;
+      position: absolute;
+      left: 50%; top: 50%;
+      transform: translate(-50%, -50%);
+      width: var(--size);
+      height: var(--size);
+      pointer-events: none;
+    }
+
+    .crosshair::before, .crosshair::after {
+      content: '';
+      position: absolute;
+      left: 50%; top: 50%;
+      transform: translate(-50%, -50%);
+      border-radius: 2px;
+      background: rgba(255,255,255,0.85);
+      box-shadow: 0 0 6px rgba(255,255,255,0.4);
+    }
+    .crosshair::before {
+      width: 1px; height: 18px;
+    }
+    .crosshair::after {
+      width: 18px; height: 1px;
+    }
+
+    svg#weapon {
+      position: absolute;
+      left: 50%; bottom: -4%;
+      transform: translateX(-50%) translateY(0) scale(1);
+      width: 46%;
+      height: auto;
+      filter: drop-shadow(0 22px 24px rgba(0,0,0,0.6));
+      pointer-events: none;
+      transition: transform 70ms ease;
+    }
+
+    .muzzle {
+      position: absolute;
+      left: 52%; bottom: 32%;
+      width: 60px; height: 60px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 40% 40%, #fff 0%, #ffd166 40%, rgba(255,193,7,0.0) 70%);
+      filter: blur(0.6px) brightness(1.1);
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(1);
+      transition: opacity 90ms ease, transform 90ms ease;
+      pointer-events: none;
+      mix-blend-mode: screen;
+    }
+
+    .center-top {
+      position: absolute;
+      left: 50%; top: 10px;
+      transform: translateX(-50%);
+      text-align: center;
+      color: rgba(255,255,255,0.75);
+      font-weight: 600;
+      font-size: 14px;
+      text-shadow: 0 2px 12px rgba(0,0,0,0.7);
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .intro {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(180deg, rgba(0,0,0,0.65), rgba(0,0,0,0.85));
+      color: #fff;
+      text-align: center;
+      padding: 28px;
+    }
+
+    .intro .card {
+      background: rgba(0,0,0,0.55);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 14px;
+      padding: 22px 20px;
+      box-shadow: 0 16px 80px rgba(0,0,0,0.5);
+      max-width: 720px;
+    }
+
+    .intro h1 {
+      margin: 0 0 12px 0;
+      font-size: 28px;
+      letter-spacing: 0.5px;
+    }
+    .intro p { color: #e6edf3; opacity: 0.95; }
+    .intro kbd {
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.15);
+      border-bottom-width: 2px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-weight: 700;
+    }
+
+    .toast {
+      position: absolute;
+      left: 50%; bottom: 50%;
+      transform: translate(-50%, 120%);
+      background: rgba(0,0,0,0.6);
+      border: 1px solid rgba(255,255,255,0.12);
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 10px;
+      opacity: 0;
+      transition: opacity 250ms ease, transform 250ms ease;
+      pointer-events: none;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translate(-50%, 0%);
+    }
+
+    .endcard {
+      position: absolute;
+      inset: 0;
+      display: none;
+      place-items: center;
+      background: rgba(0,0,0,0.7);
+      color: #fff;
+      text-align: center;
+      padding: 28px;
+    }
+    .endcard.show { display: grid; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #0f1722;
+      color: #fff;
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-weight: 700;
+      cursor: pointer;
+      user-select: none;
+      transition: transform 80ms ease, background 120ms ease;
+    }
+    .btn:active { transform: translateY(1px) scale(0.98); }
+
+    .legend { font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="stage" id="stage">
+      <canvas id="view"></canvas>
+      <canvas id="minimap" width="200" height="200"></canvas>
+      <div class="crosshair"></div>
+      <div class="center-top" id="centerText">Click to capture mouse. Press H for help.</div>
+      <div class="muzzle" id="muzzle"></div>
+      <svg id="weapon" viewBox="0 0 800 500" aria-hidden="true">
+        <defs>
+          <linearGradient id="gunMetal" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#8a9aa5"/>
+            <stop offset="40%" stop-color="#5d6a73"/>
+            <stop offset="100%" stop-color="#2b3238"/>
+          </linearGradient>
+          <linearGradient id="grip" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#5c3b2b"/>
+            <stop offset="100%" stop-color="#3a251b"/>
+          </linearGradient>
+          <linearGradient id="barrelGlow" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#ffd166"/>
+            <stop offset="60%" stop-color="#ff8c37"/>
+            <stop offset="100%" stop-color="#703b15"/>
+          </linearGradient>
+        </defs>
+        <g id="shotgun" transform="translate(120,60)">
+          <rect x="0" y="210" width="560" height="110" rx="12" fill="url(#gunMetal)"/>
+          <rect x="520" y="190" width="90" height="150" rx="16" fill="url(#grip)"/>
+          <rect x="80" y="200" width="340" height="60" rx="10" fill="#1e2429" opacity="0.7"/>
+          <rect x="360" y="180" width="170" height="50" rx="8" fill="url(#barrelGlow)"/>
+          <rect x="380" y="175" width="60" height="18" rx="4" fill="#222" opacity="0.8"/>
+          <circle cx="550" cy="210" r="12" fill="#222"/>
+          <rect x="300" y="225" width="140" height="30" rx="6" fill="#000" opacity="0.25"/>
+          <rect x="10" y="248" width="540" height="10" rx="5" fill="#000" opacity="0.2"/>
+        </g>
+      </svg>
+
+      <div class="hud">
+        <div class="panel stats">
+          <div class="stat">
+            <div>HEALTH</div>
+            <div class="bar" data-kind="health"><div class="fill" id="healthFill" style="width:100%"></div></div>
+          </div>
+          <div class="value" id="healthVal">100</div>
+
+          <div class="stat">
+            <div>ARMOR</div>
+            <div class="bar" data-kind="armor"><div class="fill" id="armorFill" style="width:0%"></div></div>
+          </div>
+          <div class="value" id="armorVal">0</div>
+
+          <div class="stat">
+            <div>AMMO</div>
+            <div class="bar" data-kind="ammo"><div class="fill" id="ammoFill" style="width:100%"></div></div>
+          </div>
+          <div class="value" id="ammoVal">50</div>
+        </div>
+
+        <div class="panel legend">
+          <div>WASD move • Mouse/←→ turn • Click to fire • E use door • Shift sprint • H help</div>
+        </div>
+      </div>
+
+      <div class="intro" id="intro">
+        <div class="card">
+          <h1>ONE AND DONE</h1>
+          <p>A tiny DOOM-like made in one file. No libraries, no assets. Click Play, capture the mouse, and blast your way to the exit.</p>
+          <p>
+            <strong>Controls</strong> — <kbd>WASD</kbd> move, <kbd>Mouse</kbd> or <kbd>← →</kbd> look, <kbd>Click</kbd> fire, <kbd>E</kbd> open, <kbd>Shift</kbd> sprint, <kbd>H</kbd> toggle help.
+          </p>
+          <div style="margin-top: 12px; display:flex; gap:10px; justify-content:center;">
+            <div class="btn" id="playBtn">▶ Play</div>
+            <div class="btn" id="invertBtn">↻ Toggle Invert Mouse</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast">Doors require a key… just kidding, press E near a door tile.</div>
+
+      <div class="endcard" id="endcard">
+        <div class="card">
+          <h1 id="endTitle">YOU WIN</h1>
+          <p id="endStats"></p>
+          <div style="margin-top:12px; display:flex; gap:10px; justify-content:center;">
+            <div class="btn" id="restartBtn">↺ Restart</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (function(){
+    const stage = document.getElementById('stage');
+    const canvas = document.getElementById('view');
+    const minimap = document.getElementById('minimap');
+    const ctx = canvas.getContext('2d');
+    const mctx = minimap.getContext('2d');
+
+    const healthFill = document.getElementById('healthFill');
+    const armorFill = document.getElementById('armorFill');
+    const ammoFill = document.getElementById('ammoFill');
+    const healthVal = document.getElementById('healthVal');
+    const armorVal = document.getElementById('armorVal');
+    const ammoVal = document.getElementById('ammoVal');
+    const centerText = document.getElementById('centerText');
+    const intro = document.getElementById('intro');
+    const playBtn = document.getElementById('playBtn');
+    const invertBtn = document.getElementById('invertBtn');
+    const weapon = document.getElementById('weapon');
+    const muzzle = document.getElementById('muzzle');
+    const toast = document.getElementById('toast');
+    const endcard = document.getElementById('endcard');
+    const endTitle = document.getElementById('endTitle');
+    const endStats = document.getElementById('endStats');
+    const restartBtn = document.getElementById('restartBtn');
+
+    const DPR = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+    let WIDTH = 960;
+    let HEIGHT = 540;
+    let RES_X = 360; // internal ray resolution (columns)
+    let RES_Y = 200; // vertical internal res for sky/floor
+
+    function resize() {
+      const rect = stage.getBoundingClientRect();
+      WIDTH = Math.floor(rect.width);
+      HEIGHT = Math.floor(rect.height);
+      RES_X = Math.max(240, Math.floor(WIDTH / 3));
+      RES_Y = Math.max(160, Math.floor(HEIGHT / 3.2));
+      canvas.width = RES_X;
+      canvas.height = RES_Y;
+      canvas.style.width = WIDTH + 'px';
+      canvas.style.height = HEIGHT + 'px';
+    }
+
+    resize();
+    new ResizeObserver(resize).observe(stage);
+
+    const TAU = Math.PI * 2;
+    const FOV = Math.PI / 3; // 60 deg
+    const HALF_FOV = FOV / 2;
+    const MAX_DEPTH = 20;
+    const TILE = 1.0;
+
+    const input = {
+      forward: false, back: false, left: false, right: false,
+      turnLeft: false, turnRight: false,
+      sprint: false, shoot: false, use: false,
+      mouseLook: true, invertMouse: false
+    };
+
+    let lastShotTime = 0;
+    const SHOT_COOLDOWN = 220; // ms
+    let totalKills = 0;
+    let startTime = performance.now();
+
+    const rand = (a=1,b=0)=>Math.random()*(a-b)+b;
+
+    function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+
+    const player = {
+      x: 3.5,
+      y: 3.5,
+      angle: 0,
+      speed: 3.0,
+      sprintSpeed: 5.0,
+      radius: 0.18,
+      health: 100,
+      armor: 0,
+      ammo: 50,
+      alive: true,
+    };
+
+    const COLORS = {
+      floor: '#0d0f14',
+      ceilLight: '#151b24',
+      ceilDark: '#0f141b',
+      wallBase: '#9aa4ad',
+    };
+
+    const MAP_W = 24;
+    const MAP_H = 24;
+
+    const rawMap = [
+      1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+      1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,1,
+      1,0,1,1,1,0,0,0,0,1,1,1,0,0,0,1,1,1,0,0,1,0,0,1,
+      1,0,1,0,1,0,2,0,0,1,0,1,0,3,0,1,0,1,0,0,1,0,0,1,
+      1,0,1,0,1,0,2,0,0,1,0,1,0,0,0,1,0,1,1,1,1,0,0,1,
+      1,0,1,0,0,0,0,0,0,1,0,1,1,1,0,1,0,0,0,0,0,0,0,1,
+      1,0,1,1,1,0,0,0,0,1,0,1,0,1,0,1,0,1,1,1,0,1,0,1,
+      1,0,0,0,1,0,0,0,0,1,0,1,0,1,0,1,0,0,0,1,0,1,0,1,
+      1,1,1,0,1,1,1,1,0,1,0,1,0,1,0,1,1,1,0,1,0,1,0,1,
+      1,0,0,0,0,0,0,1,0,1,0,1,0,1,0,0,0,1,0,1,0,1,0,1,
+      1,0,1,1,1,1,0,1,0,1,0,1,0,1,1,1,0,1,0,1,0,1,0,1,
+      1,0,1,0,0,0,0,1,0,0,0,1,0,0,0,1,0,1,0,1,0,1,0,1,
+      1,0,1,0,1,1,0,1,1,1,0,1,1,1,0,1,0,1,0,1,0,1,0,1,
+      1,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,1,0,1,0,0,0,1,
+      1,1,1,1,1,1,1,1,0,1,1,1,0,1,0,1,1,1,0,1,1,1,0,1,
+      1,0,0,0,0,0,0,1,0,0,0,1,0,1,0,1,0,0,0,0,0,1,0,1,
+      1,0,1,1,1,1,0,1,1,1,0,1,0,1,0,1,0,1,1,1,0,1,0,1,
+      1,0,1,0,0,0,0,1,0,0,0,1,0,1,0,1,0,0,0,1,0,1,0,1,
+      1,0,1,0,1,1,0,1,1,1,0,1,1,1,0,1,0,1,0,1,0,1,0,1,
+      1,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,1,0,1,0,0,0,1,
+      1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+      1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,
+      1,0,0,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,5,0,1,
+      1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+    ];
+
+    const TILE_EMPTY = 0;
+    const TILE_WALL = 1;
+    const TILE_DOOR = 2;
+    const TILE_ENEMY = 3;
+    const TILE_EXIT = 4;
+    const TILE_HEALTH = 5;
+
+    const world = new Array(MAP_H);
+    for (let y=0;y<MAP_H;y++){
+      world[y] = new Array(MAP_W);
+      for (let x=0;x<MAP_W;x++){
+        world[y][x] = rawMap[y*MAP_W + x];
+      }
+    }
+
+    const doors = [];
+    const enemies = [];
+
+    function spawnEntities(){
+      enemies.length = 0;
+      doors.length = 0;
+      for (let y=0;y<MAP_H;y++){
+        for (let x=0;x<MAP_W;x++){
+          const t = world[y][x];
+          if (t === TILE_ENEMY){
+            enemies.push(makeEnemy(x+0.5, y+0.5));
+            world[y][x] = TILE_EMPTY;
+          } else if (t === TILE_DOOR){
+            doors.push({x, y, open:false, opening:false});
+          }
+        }
+      }
+    }
+
+    function makeEnemy(x, y){
+      return {
+        x, y,
+        vx: 0, vy: 0,
+        radius: 0.24,
+        speed: 1.6,
+        health: 50,
+        alive: true,
+        attackCooldown: 0,
+        painTime: 0,
+      };
+    }
+
+    spawnEntities();
+
+    function showToast(msg){
+      toast.textContent = msg;
+      toast.classList.add('show');
+      setTimeout(()=>toast.classList.remove('show'), 1400);
+    }
+
+    function tileAt(x, y){
+      if (x<0||y<0||x>=MAP_W||y>=MAP_H) return TILE_WALL;
+      return world[y|0][x|0];
+    }
+
+    function isBlocking(x, y){
+      const t = tileAt(x, y);
+      if (t === TILE_WALL) return true;
+      if (t === TILE_DOOR){
+        const d = doors.find(dd=>dd.x === (x|0) && dd.y === (y|0));
+        return !(d && d.open);
+      }
+      return false;
+    }
+
+    function tryOpenDoor(){
+      const cx = Math.floor(player.x);
+      const cy = Math.floor(player.y);
+      const neighbors = [
+        [cx+1,cy], [cx-1,cy], [cx,cy+1], [cx,cy-1]
+      ];
+      for (const [x,y] of neighbors){
+        if (tileAt(x,y) === TILE_DOOR){
+          const d = doors.find(dd=>dd.x===x && dd.y===y);
+          if (d && !d.open){ d.open = true; world[y][x] = TILE_EMPTY; showToast('Door opened'); return; }
+        }
+      }
+      showToast('No door nearby');
+    }
+
+    function lineOfSight(ax, ay, bx, by){
+      const dx = bx-ax, dy = by-ay;
+      const steps = Math.ceil(Math.hypot(dx,dy) * 4);
+      for (let i=1;i<=steps;i++){
+        const t = i/steps;
+        const x = ax + dx * t;
+        const y = ay + dy * t;
+        if (isBlocking(x,y)) return false;
+      }
+      return true;
+    }
+
+    const keysDown = new Set();
+
+    window.addEventListener('keydown', (e)=>{
+      keysDown.add(e.code);
+      if (e.code === 'KeyW') input.forward = true;
+      if (e.code === 'KeyS') input.back = true;
+      if (e.code === 'KeyA') input.left = true;
+      if (e.code === 'KeyD') input.right = true;
+      if (e.code === 'ArrowLeft') input.turnLeft = true;
+      if (e.code === 'ArrowRight') input.turnRight = true;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.sprint = true;
+      if (e.code === 'KeyE') input.use = true;
+      if (e.code === 'KeyH') toggleHelp();
+      if (e.code === 'Space') doShoot();
+      if (['ArrowUp','ArrowDown'].includes(e.code)) e.preventDefault();
+    });
+
+    window.addEventListener('keyup', (e)=>{
+      keysDown.delete(e.code);
+      if (e.code === 'KeyW') input.forward = false;
+      if (e.code === 'KeyS') input.back = false;
+      if (e.code === 'KeyA') input.left = false;
+      if (e.code === 'KeyD') input.right = false;
+      if (e.code === 'ArrowLeft') input.turnLeft = false;
+      if (e.code === 'ArrowRight') input.turnRight = false;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') input.sprint = false;
+      if (e.code === 'KeyE') input.use = false;
+    });
+
+    stage.addEventListener('mousedown', (e)=>{
+      if (document.pointerLockElement !== stage) {
+        stage.requestPointerLock();
+      } else {
+        if (e.button === 0) doShoot();
+      }
+    });
+
+    document.addEventListener('pointerlockchange', ()=>{
+      if (document.pointerLockElement === stage) {
+        centerText.style.display = 'none';
+      } else {
+        centerText.style.display = '';
+      }
+    });
+
+    let mouseSensitivity = 0.0023;
+    stage.addEventListener('mousemove', (e)=>{
+      if (document.pointerLockElement === stage && input.mouseLook){
+        const mult = input.invertMouse ? -1 : 1;
+        player.angle += (e.movementX * mouseSensitivity * mult);
+        while (player.angle < 0) player.angle += TAU;
+        while (player.angle >= TAU) player.angle -= TAU;
+      }
+    });
+
+    function toggleHelp(){
+      const visible = intro.style.display !== 'none';
+      intro.style.display = visible ? 'none' : 'grid';
+    }
+
+    playBtn.addEventListener('click', ()=>{
+      intro.style.display = 'none';
+      stage.requestPointerLock();
+      startTime = performance.now();
+    });
+
+    invertBtn.addEventListener('click', ()=>{
+      input.invertMouse = !input.invertMouse;
+      invertBtn.textContent = input.invertMouse ? '↻ Mouse Normal' : '↻ Invert Mouse';
+    });
+
+    restartBtn.addEventListener('click', ()=>{
+      window.location.reload();
+    });
+
+    function doShoot(){
+      const now = performance.now();
+      if (now - lastShotTime < SHOT_COOLDOWN) return;
+      if (player.ammo <= 0) { showToast('Out of ammo'); return; }
+      lastShotTime = now;
+      player.ammo = Math.max(0, player.ammo - 1);
+      weapon.style.transform = 'translateX(-50%) translateY(6%) scale(1)';
+      muzzle.style.opacity = '1';
+      muzzle.style.transform = 'translate(-50%,-50%) scale(1.2)';
+      setTimeout(()=>{
+        weapon.style.transform = 'translateX(-50%) translateY(0) scale(1)';
+        muzzle.style.opacity = '0';
+        muzzle.style.transform = 'translate(-50%,-50%) scale(0.9)';
+      }, 120);
+
+      const range = 10;
+      const spread = 0.04;
+      const pellets = 6;
+      let hitSomething = false;
+
+      for (let i=0;i<pellets;i++){
+        const ang = player.angle + rand(-spread, spread);
+        const dx = Math.cos(ang);
+        const dy = Math.sin(ang);
+        let dist = 0;
+        let hitEnemy = null;
+        while (dist < range){
+          const sx = player.x + dx * dist;
+          const sy = player.y + dy * dist;
+          if (isBlocking(sx, sy)) break;
+          for (const en of enemies){
+            if (!en.alive) continue;
+            const d = Math.hypot(en.x - sx, en.y - sy);
+            if (d < en.radius * 0.9){ hitEnemy = en; break; }
+          }
+          if (hitEnemy) break;
+          dist += 0.02;
+        }
+        if (hitEnemy){
+          hitSomething = true;
+          const damage = Math.floor(8 + Math.random()*8);
+          hitEnemy.health -= damage;
+          hitEnemy.painTime = 0.12;
+          if (hitEnemy.health <= 0){
+            hitEnemy.alive = false;
+            totalKills++;
+          }
+        }
+      }
+
+      if (!hitSomething) {
+        // subtle screen shake or nothing
+      }
+    }
+
+    function moveEntity(entity, dx, dy){
+      const nx = entity.x + dx;
+      const ny = entity.y + dy;
+      const r = entity.radius;
+      if (!isBlocking(nx + r, entity.y) && !isBlocking(nx - r, entity.y)) entity.x = nx;
+      if (!isBlocking(entity.x, ny + r) && !isBlocking(entity.x, ny - r)) entity.y = ny;
+    }
+
+    function updatePlayer(dt){
+      if (!player.alive) return;
+      const rotSpeed = 2.6;
+      if (input.turnLeft) player.angle -= rotSpeed * dt;
+      if (input.turnRight) player.angle += rotSpeed * dt;
+
+      let moveX = 0, moveY = 0;
+      const speed = (input.sprint ? player.sprintSpeed : player.speed);
+      const cos = Math.cos(player.angle);
+      const sin = Math.sin(player.angle);
+      if (input.forward) { moveX += cos; moveY += sin; }
+      if (input.back) { moveX -= cos; moveY -= sin; }
+      if (input.left) { moveX += sin; moveY -= cos; }
+      if (input.right) { moveX -= sin; moveY += cos; }
+      const len = Math.hypot(moveX, moveY) || 1;
+      moveX = moveX/len * speed * dt;
+      moveY = moveY/len * speed * dt;
+      moveEntity(player, moveX, moveY);
+
+      if (input.use){
+        tryOpenDoor();
+        input.use = false;
+      }
+
+      const t = tileAt(player.x, player.y);
+      if (t === TILE_HEALTH){
+        player.health = Math.min(100, player.health + 35);
+        for (let y=0;y<MAP_H;y++){
+          for (let x=0;x<MAP_W;x++){
+            if (world[y][x] === TILE_HEALTH){
+              if (Math.abs(player.x - (x+0.5))<0.7 && Math.abs(player.y - (y+0.5))<0.7){
+                world[y][x] = TILE_EMPTY;
+              }
+            }
+          }
+        }
+        showToast('Picked up medkit (+35)');
+      }
+      if (t === TILE_EXIT){
+        gameOver(true);
+      }
+    }
+
+    function updateEnemies(dt){
+      for (const en of enemies){
+        if (!en.alive) continue;
+        if (en.painTime > 0){ en.painTime -= dt; }
+        const dx = player.x - en.x;
+        const dy = player.y - en.y;
+        const dist = Math.hypot(dx, dy);
+        const canSee = dist < 12 && lineOfSight(en.x, en.y, player.x, player.y);
+        if (canSee){
+          const fx = (dx / Math.max(0.001, dist)) * en.speed * dt;
+          const fy = (dy / Math.max(0.001, dist)) * en.speed * dt;
+          moveEntity(en, fx, fy);
+          if (dist < 0.9){
+            if (en.attackCooldown <= 0){
+              const dmg = 8 + Math.floor(Math.random()*12);
+              applyDamage(dmg);
+              en.attackCooldown = 0.9;
+            }
+          }
+        } else {
+          const jitter = (Math.random()-0.5)*0.2;
+          moveEntity(en, jitter*dt, -jitter*dt);
+        }
+        if (en.attackCooldown > 0) en.attackCooldown -= dt;
+      }
+    }
+
+    function applyDamage(dmg){
+      if (player.armor > 0){
+        const absorbed = Math.min(player.armor, Math.floor(dmg*0.6));
+        player.armor -= absorbed;
+        dmg -= absorbed;
+      }
+      player.health -= dmg;
+      if (player.health <= 0 && player.alive){
+        player.alive = false;
+        gameOver(false);
+      }
+    }
+
+    function gameOver(win){
+      endTitle.textContent = win ? 'YOU ESCAPED' : 'YOU DIED';
+      const timeSec = Math.max(1, Math.floor((performance.now()-startTime)/1000));
+      endStats.textContent = `Kills: ${totalKills} • Time: ${timeSec}s • Health: ${Math.max(0,Math.floor(player.health))}`;
+      endcard.classList.add('show');
+      document.exitPointerLock?.();
+      stop = true;
+    }
+
+    function updateHUD(){
+      const h = clamp(player.health, 0, 100);
+      const a = clamp(player.armor, 0, 100);
+      const ammo = clamp(player.ammo, 0, 100);
+      healthFill.style.width = h + '%';
+      armorFill.style.width = a + '%';
+      ammoFill.style.width = Math.min(100, ammo * 2) + '%';
+      healthVal.textContent = h;
+      armorVal.textContent = a;
+      ammoVal.textContent = player.ammo;
+
+      const hf = healthFill;
+      if (h > 60) hf.style.background = 'linear-gradient(90deg, #7CFC00,#3ad29f)';
+      else if (h > 25) hf.style.background = 'linear-gradient(90deg, #ffd166,#ff8c37)';
+      else hf.style.background = 'linear-gradient(90deg, #ef476f,#c9184a)';
+    }
+
+    const depthBuffer = new Float32Array(RES_X);
+
+    function shadeColor(hex, factor){
+      const c = parseInt(hex.slice(1), 16);
+      let r = (c>>16)&255, g=(c>>8)&255, b=c&255;
+      r = Math.max(0, Math.min(255, Math.floor(r*factor)));
+      g = Math.max(0, Math.min(255, Math.floor(g*factor)));
+      b = Math.max(0, Math.min(255, Math.floor(b*factor)));
+      const out = (r<<16)|(g<<8)|b;
+      return '#' + out.toString(16).padStart(6,'0');
+    }
+
+    function renderWalls(){
+      if (canvas.width !== RES_X || canvas.height !== RES_Y){
+        // in case resized mid-frame
+      }
+      const w = RES_X, h = RES_Y;
+
+      const sky = ctx.createLinearGradient(0,0,0,h*0.5);
+      sky.addColorStop(0, COLORS.ceilLight);
+      sky.addColorStop(1, COLORS.ceilDark);
+      ctx.fillStyle = sky;
+      ctx.fillRect(0,0,w,h*0.5);
+
+      const floorGrad = ctx.createLinearGradient(0,h*0.5,0,h);
+      floorGrad.addColorStop(0, '#0b0e13');
+      floorGrad.addColorStop(1, COLORS.floor);
+      ctx.fillStyle = floorGrad;
+      ctx.fillRect(0,h*0.5,w,h*0.5);
+
+      const rayStep = FOV / w;
+      let rayAngle = player.angle - HALF_FOV;
+
+      for (let x=0;x<w;x++, rayAngle+=rayStep){
+        let angle = rayAngle;
+        if (angle < 0) angle += TAU; else if (angle >= TAU) angle -= TAU;
+
+        const dirX = Math.cos(angle);
+        const dirY = Math.sin(angle);
+
+        let mapX = Math.floor(player.x);
+        let mapY = Math.floor(player.y);
+
+        const deltaDistX = Math.abs(1 / (dirX||1e-6));
+        const deltaDistY = Math.abs(1 / (dirY||1e-6));
+
+        let stepX = (dirX < 0) ? -1 : 1;
+        let stepY = (dirY < 0) ? -1 : 1;
+        let sideDistX = (dirX < 0) ? (player.x - mapX) * deltaDistX : (mapX + 1.0 - player.x) * deltaDistX;
+        let sideDistY = (dirY < 0) ? (player.y - mapY) * deltaDistY : (mapY + 1.0 - player.y) * deltaDistY;
+
+        let hit = 0; // tile id
+        let side = 0; // 0 x-side, 1 y-side
+
+        for (let i=0;i<64;i++){
+          if (sideDistX < sideDistY){
+            sideDistX += deltaDistX; mapX += stepX; side = 0;
+          } else { sideDistY += deltaDistY; mapY += stepY; side = 1; }
+          hit = tileAt(mapX, mapY);
+          if (hit === TILE_WALL || hit === TILE_DOOR){
+            if (hit === TILE_DOOR){
+              const d = doors.find(dd=>dd.x===mapX && dd.y===mapY);
+              if (d && d.open){ hit = 0; continue; }
+            }
+            break;
+          }
+        }
+
+        let perpWallDist;
+        if (side === 0) perpWallDist = (sideDistX - deltaDistX);
+        else perpWallDist = (sideDistY - deltaDistY);
+        perpWallDist = Math.max(0.0001, perpWallDist);
+        depthBuffer[x] = perpWallDist;
+
+        const lineH = Math.floor(h / perpWallDist);
+        const drawStart = Math.max(0, Math.floor(-lineH / 2 + h / 2));
+        const drawEnd = Math.min(h-1, Math.floor(lineH / 2 + h / 2));
+
+        let base = COLORS.wallBase;
+        let factor = 1 / (1 + perpWallDist*0.15);
+        if (side === 1) factor *= 0.75; // darker on y-sides
+        if (hit === TILE_DOOR) base = '#c1a57b';
+        const col = shadeColor(base, factor);
+
+        ctx.fillStyle = col;
+        ctx.fillRect(x, drawStart, 1, drawEnd - drawStart + 1);
+
+        if (hit === TILE_DOOR){
+          ctx.fillStyle = 'rgba(0,0,0,0.4)';
+          ctx.fillRect(x, drawStart, 1, 2);
+        }
+      }
+    }
+
+    function renderSprites(){
+      const w = RES_X, h = RES_Y;
+      const toDraw = [];
+      for (const en of enemies){
+        if (!en.alive) continue;
+        const dx = en.x - player.x;
+        const dy = en.y - player.y;
+        const dist = Math.hypot(dx,dy);
+        const angleTo = Math.atan2(dy, dx) - player.angle;
+        let ang = angleTo;
+        while (ang < -Math.PI) ang += TAU;
+        while (ang > Math.PI) ang -= TAU;
+        const inFov = Math.abs(ang) < HALF_FOV + 0.4;
+        if (!inFov) continue;
+        toDraw.push({en, dist, ang});
+      }
+      toDraw.sort((a,b)=>b.dist - a.dist);
+
+      for (const {en, dist, ang} of toDraw){
+        const hFactor = Math.min(2.0, 1.2 / dist);
+        const spriteH = Math.floor(RES_Y * hFactor);
+        const spriteW = Math.floor(spriteH * 0.7);
+        const screenX = Math.floor((RES_X/2) * (1 + Math.tan(ang) / Math.tan(HALF_FOV)));
+        const top = Math.floor(RES_Y/2 - spriteH*0.75);
+        const left = screenX - Math.floor(spriteW/2);
+
+        const damageTint = en.painTime > 0 ? 'rgba(255,0,0,0.5)' : null;
+
+        for (let x=0; x<spriteW; x++){
+          const col = left + x;
+          if (col < 0 || col >= RES_X) continue;
+          if (dist > depthBuffer[col]) continue;
+          const t = x / spriteW;
+          const bodyEdge = t<0.15 || t>0.85;
+          const headZone = (t>0.25 && t<0.75);
+          const bodyShade = Math.max(0.2, 1 - dist*0.08);
+          const body = shadeColor('#7a3d2e', bodyShade);
+          const dark = shadeColor('#3a1b14', bodyShade*0.9);
+          const head = shadeColor('#ccb77d', 1 - dist*0.06);
+          const eye = '#000000';
+
+          let y0 = top;
+          let y1 = top + Math.floor(spriteH*0.55);
+          let y2 = y1 + Math.floor(spriteH*0.25);
+          let y3 = top + spriteH;
+
+          ctx.fillStyle = body;
+          ctx.fillRect(col, y1, 1, y3 - y1);
+          ctx.fillStyle = dark;
+          if (bodyEdge) ctx.fillRect(col, y1, 1, y3 - y1);
+
+          ctx.fillStyle = head;
+          ctx.fillRect(col, y0, 1, y1 - y0);
+
+          if (headZone && (x % 7 === 3)){
+            ctx.fillStyle = eye;
+            ctx.fillRect(col, y0 + Math.floor((y1-y0)*0.45), 1, 2);
+          }
+
+          ctx.fillStyle = shadeColor('#444c54', 1 - dist*0.08);
+          ctx.fillRect(col, y2, 1, Math.floor((y3-y2)*0.35));
+
+          if (damageTint){
+            ctx.fillStyle = damageTint;
+            ctx.fillRect(col, y0, 1, y3 - y0);
+          }
+        }
+      }
+    }
+
+    function renderMinimap(){
+      const w = minimap.width, h = minimap.height;
+      mctx.clearRect(0,0,w,h);
+      const scale = Math.min(w/MAP_W, h/MAP_H);
+      for (let y=0;y<MAP_H;y++){
+        for (let x=0;x<MAP_W;x++){
+          const t = world[y][x];
+          let c = '#00000000';
+          if (t === TILE_WALL) c = '#808b96';
+          else if (t === TILE_DOOR) c = '#b68c52';
+          else if (t === TILE_EXIT) c = '#2ecc71';
+          else if (t === TILE_HEALTH) c = '#e63946';
+          mctx.fillStyle = c;
+          mctx.fillRect(Math.floor(x*scale), Math.floor(y*scale), Math.ceil(scale), Math.ceil(scale));
+        }
+      }
+      mctx.fillStyle = '#00d9ff';
+      const px = player.x * scale;
+      const py = player.y * scale;
+      mctx.beginPath();
+      mctx.arc(px, py, 2.5, 0, TAU);
+      mctx.fill();
+      mctx.strokeStyle = '#00d9ff';
+      mctx.beginPath();
+      mctx.moveTo(px, py);
+      mctx.lineTo(px + Math.cos(player.angle)*6, py + Math.sin(player.angle)*6);
+      mctx.stroke();
+
+      mctx.fillStyle = '#ff006e';
+      for (const en of enemies){
+        if (!en.alive) continue;
+        mctx.fillRect(Math.floor(en.x*scale)-1, Math.floor(en.y*scale)-1, 3,3);
+      }
+    }
+
+    let last = performance.now();
+    let stop = false;
+
+    function frame(now){
+      if (stop) return;
+      const dt = Math.min(0.033, (now - last) / 1000);
+      last = now;
+
+      updatePlayer(dt);
+      updateEnemies(dt);
+      updateHUD();
+
+      renderWalls();
+      renderSprites();
+      renderMinimap();
+
+      requestAnimationFrame(frame);
+    }
+
+    requestAnimationFrame(frame);
+  })();
+  </script>
+</body>
+</html> 
